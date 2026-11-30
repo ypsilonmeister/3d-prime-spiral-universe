@@ -10,11 +10,25 @@ async function boot(page, { blockWorker = false, spyWorker = false } = {}) {
     if (spyWorker) {
         await page.addInitScript(() => {
             window.__posted = [];
+            window.__zetaReceived = [];         // zeta replies with their receipt time (page clock)
+            window.__afterZetaMessage = null;   // test hook, run right after the app handled a zeta reply
             const Orig = window.Worker;
             window.Worker = class extends Orig {
                 postMessage(m, ...r) {
                     if (m && m.type) window.__posted.push({ type: m.type, reqId: m.reqId, N: m.N });
                     return super.postMessage(m, ...r);
+                }
+                set onmessage(fn) {
+                    super.onmessage = (e) => {
+                        const m = e.data;
+                        const isZeta = m && (m.type === 'zeta_partial' || m.type === 'zeta_done'
+                            || (m.type === 'progress' && m.stage === 'zeta'));
+                        if (isZeta) {
+                            window.__zetaReceived.push({ type: m.type, reqId: m.reqId, t: performance.now() });
+                        }
+                        fn.call(this, e);
+                        if (isZeta) window.__afterZetaMessage?.();
+                    };
                 }
             };
         });
@@ -29,6 +43,77 @@ async function setSlider(page, selector, v) {
         el.value = String(val);
         el.dispatchEvent(new Event('input', { bubbles: true }));
     }, v);
+}
+
+// Starts the N=1000 computation and clicks `toggle` while it is still in flight.
+// Waiting, recording and clicking all happen inside one page.evaluate: the click runs in the same task
+// as the worker reply that made the state mid-flight, so no zeta_done can be handled in between.
+// (A poll followed by locator.click() loses this race when rendering saturates the main thread: Issue #9.)
+// Resolves with the state recorded immediately before the click; midFlight=false means no click was made.
+function startN1000AndClickMidFlight(page, toggle, { explicitTimeoutMs = null } = {}) {
+    return page.evaluate(({ toggle, explicitTimeoutMs }) => new Promise((resolve) => {
+        const s = window.__APP_STATE__;
+        const snapshot = () => {
+            const req = window.__posted.findLast(m => m.type === 'zeta' && m.N === 1000);
+            const done = req && window.__zetaReceived.find(m => m.type === 'zeta_done' && m.reqId === req.reqId);
+            return {
+                t: performance.now(),
+                reqId: req?.reqId ?? null,
+                computing: s.zetaComputing,
+                computedN: s.zetaComputedN,
+                targetN: s.zetaTargetN,
+                doneReceivedAt: done?.t ?? null,
+                progressVisible: document.getElementById('zeta-progress-wrap').checkVisibility(),
+                postedBeforeClick: window.__posted.length,
+            };
+        };
+        let timer = null;
+        const finish = (result) => {
+            clearTimeout(timer);
+            window.__afterZetaMessage = null;
+            resolve(result);
+        };
+        window.__afterZetaMessage = () => {
+            const snap = snapshot();
+            if (snap.doneReceivedAt !== null) {
+                finish({ ...snap, midFlight: false, reason: 'zeta_done was received before the click' });
+                return;
+            }
+            if (!(snap.reqId !== null && snap.computing && snap.targetN === 1000 && snap.computedN >= 20)) return;
+            if (explicitTimeoutMs !== null) s.explicitRequestTimeoutMs = explicitTimeoutMs;
+            document.querySelector(toggle).click();
+            finish({ ...snap, midFlight: true, reason: null });
+        };
+        timer = setTimeout(() => {
+            finish({ ...snapshot(), midFlight: false, reason: 'no mid-flight state within 60s' });
+        }, 60_000);
+        const slider = document.getElementById('zeta-n-slider');
+        slider.value = '1000';
+        slider.dispatchEvent(new Event('input', { bubbles: true }));
+    }), { toggle, explicitTimeoutMs });
+}
+
+function expectClickedMidFlight(click) {
+    expect(click.midFlight, `mid-flight premise broken: ${JSON.stringify(click)}`).toBe(true);
+    expect(click.progressVisible).toBe(true);
+}
+
+// Only messages posted from the click onwards count: the N change itself may already have sent a zeta_cancel.
+async function expectCancelPostedByClick(page, click) {
+    await expect.poll(async () => page.evaluate(
+        (from) => window.__posted.slice(from).some(m => m.type === 'zeta_cancel'),
+        click.postedBeforeClick
+    ), { timeout: 20_000 }).toBe(true);
+}
+
+// Records whether the worker's zeta_done for the cancelled request still reached the page after the click
+// (possible when the page lags behind the worker; the app has to drop it).
+async function logCancelTiming(page, label, click) {
+    const doneAt = await page.evaluate((reqId) => (
+        window.__zetaReceived.find(m => m.type === 'zeta_done' && m.reqId === reqId)?.t ?? null
+    ), click.reqId);
+    const done = doneAt === null ? 'not received' : `received ${Math.round(doneAt - click.t)}ms after the click`;
+    console.log(`${label}: clicked at computedN=${click.computedN}, zeta_done ${done}`);
 }
 
 test.describe('worker chunked zeta protocol (Node)', () => {
@@ -160,24 +245,15 @@ test.describe('zeta progress UI, cancellation, and Explicit Mode interop (Browse
     });
 
     test('cancelling mid-flight N=1000 via N change or Zeta exit hides progress and drops stale updates', async ({ page }) => {
-        test.setTimeout(120_000);
+        test.setTimeout(180_000);
         await boot(page, { spyWorker: true });
         await page.locator('#group-zeta-toggle .toggle-row').click();
-        await setSlider(page, '#zeta-n-slider', 1000);
-
-        // Wait until chunked calculation is actively underway
-        await expect.poll(async () => page.evaluate(() => {
-            const s = window.__APP_STATE__;
-            return s.zetaComputing && s.zetaComputedN >= 20;
-        }), { timeout: 20_000, intervals: [100] }).toBe(true);
-        await expect(page.locator('#zeta-progress-wrap')).toBeVisible();
 
         // Exit Zeta Mode mid-flight -> sends zeta_cancel, hides progress, clears offsets
-        await page.locator('#group-zeta-toggle .toggle-row').click();
+        const click = await startN1000AndClickMidFlight(page, '#group-zeta-toggle .toggle-row');
+        expectClickedMidFlight(click);
         await expect(page.locator('#zeta-progress-wrap')).toBeHidden();
-
-        const sentCancel = await page.evaluate(() => window.__posted.some(m => m.type === 'zeta_cancel'));
-        expect(sentCancel).toBe(true);
+        await expectCancelPostedByClick(page, click);
 
         // Wait to confirm no stale progress or zeta_done overwrites cleared state
         await page.waitForTimeout(1500);
@@ -188,26 +264,21 @@ test.describe('zeta progress UI, cancellation, and Explicit Mode interop (Browse
         }));
         expect(afterExit).toEqual({ computing: false, raw99: 0, off99: 0 });
         await expect(page.locator('#zeta-progress-wrap')).toBeHidden();
+        await logCancelTiming(page, 'Zeta exit during N=1000', click);
     });
 
     test('entering Explicit Mode during N=1000 cancels Zeta, hides progress UI, and completes without timeout/fallback', async ({ page }) => {
-        test.setTimeout(120_000);
+        test.setTimeout(180_000);
         await boot(page, { spyWorker: true });
         await page.locator('#group-zeta-toggle .toggle-row').click();
-        await setSlider(page, '#zeta-n-slider', 1000);
 
-        // Wait until Worker is actively inside the N=1000 chunked loop
-        await expect.poll(async () => page.evaluate(() => {
-            const s = window.__APP_STATE__;
-            return s.zetaComputing && s.zetaComputedN >= 20;
-        }), { timeout: 20_000, intervals: [100] }).toBe(true);
-        await expect(page.locator('#zeta-progress-wrap')).toBeVisible();
-
-        // Tighten explicit timeout well below remaining Zeta time (~20s) to prove cancellation prevents timeout
-        await page.evaluate(() => { window.__APP_STATE__.explicitRequestTimeoutMs = 5000; });
-
-        const tSwitch = Date.now();
-        await page.locator('#group-explicit-toggle .toggle-row').click();
+        // Enter Explicit Mode mid-flight with a tight explicit timeout. On slow machines the remaining Zeta
+        // time (~20s) exceeds it, so completing in time also shows the cancellation took effect; on fast
+        // machines only the zeta_cancel check below shows that.
+        const click = await startN1000AndClickMidFlight(page, '#group-explicit-toggle .toggle-row', {
+            explicitTimeoutMs: 5000,
+        });
+        expectClickedMidFlight(click);
 
         // Zeta progress UI must not interfere with Explicit Mode (even though Zeta overlay stays enabled)
         await expect(page.locator('#zeta-progress-wrap')).toBeHidden();
@@ -218,11 +289,11 @@ test.describe('zeta progress UI, cancellation, and Explicit Mode interop (Browse
             return i && !i.pending && i.N != null ? { fallback: i.fallback, M: i.M, N: i.N } : null;
         }), { timeout: 15_000, intervals: [100] }).toEqual({ fallback: false, M: 1600, N: 1000 });
 
-        const cancelLatency = Date.now() - tSwitch;
-        const sentCancel = await page.evaluate(() => window.__posted.some(m => m.type === 'zeta_cancel'));
-        expect(sentCancel).toBe(true);
+        const cancelLatency = Math.round(await page.evaluate((from) => performance.now() - from, click.t));
+        await expectCancelPostedByClick(page, click);
         await expect(page.locator('#zeta-progress-wrap')).toBeHidden();
         console.log(`Explicit switch during Zeta N=1000 latency: ${cancelLatency}ms`);
+        await logCancelTiming(page, 'Explicit switch during N=1000', click);
     });
 
     test('sync fallback incremental S cache (D6): growing N computes only delta zeros with exact results', async ({ page }) => {

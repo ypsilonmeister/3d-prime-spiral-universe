@@ -159,15 +159,25 @@ test.describe('worker zeta_partial protocol (Node)', () => {
         expect(out.supersedeGrow.doneOffsetsBitEqual).toBe(true);
     });
 
-    test('real-clock MAX=320000 partial emission intervals stay within D3 350-450ms and match bit-exact final result', () => {
+    test('real-clock MAX>=320000 partial emission intervals stay within D3 350-450ms and match bit-exact final result', () => {
+        // endN is chosen by the harness from the measured speed, aiming at ~3.2s of work after the first
+        // partial (margin over the 6 x 350ms required below, in case the run is faster than the calibration).
         const out = JSON.parse(execFileSync(
             process.execPath,
-            ['--no-warnings', PARTIAL_HARNESS, '320000', '--real-clock', '100', '350'],
+            ['--no-warnings', PARTIAL_HARNESS, '320000', '--real-clock', '100', '3200'],
             { encoding: 'utf8', maxBuffer: 1 << 24 }
         ));
+        console.log(`Zeta real-clock: ${JSON.stringify(out)}`);
+
+        // Premise: the run was long enough to observe the throttle. No fixed partial count is assumed.
+        const windowMs = out.totalMs - out.firstMs;
+        expect(windowMs, `workload too small: ${JSON.stringify(out)}`).toBeGreaterThanOrEqual(6 * 350);
 
         expect(out.firstK).toBe(120);
-        expect(out.partialsCount).toBeGreaterThanOrEqual(5);
+        // Partials keep coming until the end, so their count follows from the duration:
+        // with no gap (including the last one before zeta_done) above 450ms, W ms hold at least floor(W / 450).
+        expect(out.tailMs).toBeLessThanOrEqual(450);
+        expect(out.partialsCount).toBeGreaterThanOrEqual(Math.floor(windowMs / 450));
         expect(out.intervalsMs.length).toBe(out.partialsCount - 1);
         for (const dt of out.intervalsMs) {
             expect(dt).toBeGreaterThanOrEqual(350);

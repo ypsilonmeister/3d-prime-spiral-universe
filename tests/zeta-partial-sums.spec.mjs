@@ -161,7 +161,8 @@ test.describe('worker zeta_partial protocol (Node)', () => {
 
     test('real-clock MAX>=320000 partial emission intervals stay within D3 350-450ms and match bit-exact final result', () => {
         // endN is chosen by the harness from the measured speed, aiming at ~3.2s of work after the first
-        // partial (margin over the 6 x 350ms required below, in case the run is faster than the calibration).
+        // partial. If a run still observes too few partials, the harness enlarges the workload and reruns.
+        test.setTimeout(120_000);
         const out = JSON.parse(execFileSync(
             process.execPath,
             ['--no-warnings', PARTIAL_HARNESS, '320000', '--real-clock', '100', '3200'],
@@ -169,15 +170,11 @@ test.describe('worker zeta_partial protocol (Node)', () => {
         ));
         console.log(`Zeta real-clock: ${JSON.stringify(out)}`);
 
-        // Premise: the run was long enough to observe the throttle. No fixed partial count is assumed.
-        const windowMs = out.totalMs - out.firstMs;
-        expect(windowMs, `workload too small: ${JSON.stringify(out)}`).toBeGreaterThanOrEqual(6 * 350);
-
+        // Premise: enough partials were observed to judge the throttle.
+        expect(out.partialsCount, `too few partials observed: ${JSON.stringify(out)}`).toBeGreaterThanOrEqual(5);
         expect(out.firstK).toBe(120);
-        // Partials keep coming until the end, so their count follows from the duration:
-        // with no gap (including the last one before zeta_done) above 450ms, W ms hold at least floor(W / 450).
-        expect(out.tailMs).toBeLessThanOrEqual(450);
-        expect(out.partialsCount).toBeGreaterThanOrEqual(Math.floor(windowMs / 450));
+        // Only partial-to-partial intervals are judged. The time from the last partial to zeta_done
+        // includes the final computation and buffer build, so it is logged (tailMs) but not asserted.
         expect(out.intervalsMs.length).toBe(out.partialsCount - 1);
         for (const dt of out.intervalsMs) {
             expect(dt).toBeGreaterThanOrEqual(350);

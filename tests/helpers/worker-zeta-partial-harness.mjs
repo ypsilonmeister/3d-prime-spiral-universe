@@ -7,12 +7,16 @@
 //   - zeta_cancel and superseding zeta requests (growing and shrinking N) drop stale partials cleanly
 // Usage:
 //   node worker-zeta-partial-harness.mjs <maxPoints>
-//   node worker-zeta-partial-harness.mjs <maxPoints> --real-clock <startN> <endN>
+//   node worker-zeta-partial-harness.mjs <maxPoints> --real-clock <startN> <targetMs>
+// Real-clock mode measures this machine's speed first and picks endN so that the run after the first
+// partial lasts about targetMs. If a run still ends with too few partials to judge the throttle (the
+// speed differed from the measurement), it enlarges the workload from that run's duration and runs again.
+// If the zero table is too small for a workload, it raises maxPoints.
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { performance as nodePerformance } from 'node:perf_hooks';
 
-const MAX = +process.argv[2] || 4001;
+let MAX = +process.argv[2] || 4001; // only real-clock mode may raise it (very fast machines)
 const REAL_CLOCK_MODE = process.argv[3] === '--real-clock';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const { ZETA_ZEROS_1000 } = await import(join(root, 'shared/zeta-zeros-1000.js'));
@@ -31,6 +35,43 @@ if (!REAL_CLOCK_MODE) {
     });
 }
 
+// Size the real-clock workload from this machine's measured speed (a fixed N finishes too early on
+// fast machines to observe enough throttled partials: Issue #9).
+const FIRST_CHUNK_K = 20; // worker.js ZETA_CHUNK_K: zeros before the first partial
+function measureMsPerZero(maxPoints) {
+    const { ln, sq } = buildLnSqrtCaches(maxPoints);
+    const denom = buildZetaDenom(ZETA_ZEROS_1000);
+    const S = new Float64Array(maxPoints);
+    let best = Infinity; // fastest batch: skips JIT warm-up and errs toward more work
+    for (let k = 0; k < 100; k += 10) {
+        const t0 = nodePerformance.now();
+        accumulateZeroSumPsi(S, ln, sq, ZETA_ZEROS_1000, denom, k, k + 10);
+        best = Math.min(best, (nodePerformance.now() - t0) / 10);
+    }
+    return best;
+}
+
+const MIN_OBSERVED_PARTIALS = 5; // 4 intervals
+const MAX_ATTEMPTS = 4;
+
+// workK: zeros after the first partial, counted at the requested maxPoints.
+let realClockPlan = null;
+if (REAL_CLOCK_MODE) {
+    const baseMax = MAX;
+    const startN = +process.argv[4] || 100;
+    const targetMs = +process.argv[5] || 3200;
+    const msPerZero = measureMsPerZero(baseMax);
+    const roomK = ZETA_ZEROS_1000.length - startN - FIRST_CHUNK_K;
+    const sizeFor = (workK) => ({
+        // cost per zero grows with maxPoints
+        max: workK > roomK ? Math.ceil(baseMax * (workK / roomK)) : baseMax,
+        endN: startN + FIRST_CHUNK_K + Math.min(workK, roomK),
+    });
+    const workK = Math.ceil(targetMs / msPerZero);
+    MAX = sizeFor(workK).max;
+    realClockPlan = { startN, targetMs, msPerZero, workK, sizeFor };
+}
+
 let onPost = null;
 globalThis.self = {
     postMessage: (m, transfer) => {
@@ -41,7 +82,7 @@ globalThis.self = {
 await import(join(root, 'worker.js'));
 self.onmessage({ data: { type: 'init', maxPoints: MAX } });
 
-const { ln: refLn, sq: refSq } = buildLnSqrtCaches(MAX);
+let { ln: refLn, sq: refSq } = buildLnSqrtCaches(MAX);
 const refDenom = buildZetaDenom(ZETA_ZEROS_1000);
 
 function referenceResult(N, amplitude, spacing) {
@@ -67,8 +108,7 @@ const AMP = 1.5;
 const SPACING = 4.0;
 
 if (REAL_CLOCK_MODE) {
-    const startN = +process.argv[4] || 100;
-    const endN = +process.argv[5] || 300;
+    const { startN, targetMs, msPerZero, sizeFor } = realClockPlan;
     const waitDone = (msg) => new Promise((resolve) => {
         const partialEvents = [];
         const tStart = nodePerformance.now();
@@ -84,19 +124,44 @@ if (REAL_CLOCK_MODE) {
         self.onmessage({ data: msg });
     });
 
-    if (startN > 0) {
-        await waitDone({ type: 'zeta', reqId: 1, N: startN, amplitude: AMP, spacing: SPACING });
+    let { workK } = realClockPlan;
+    let reqId = 0;
+    let endN;
+    let run;
+    const attempts = [];
+    while (true) {
+        const size = sizeFor(workK);
+        endN = size.endN;
+        if (size.max !== MAX) {
+            MAX = size.max;
+            self.onmessage({ data: { type: 'init', maxPoints: MAX } });
+        }
+        // Drop the cache of the previous attempt, then warm it to startN.
+        await waitDone({ type: 'zeta', reqId: ++reqId, N: 0, amplitude: AMP, spacing: SPACING });
+        if (startN > 0) {
+            await waitDone({ type: 'zeta', reqId: ++reqId, N: startN, amplitude: AMP, spacing: SPACING });
+        }
+        run = await waitDone({ type: 'zeta', reqId: ++reqId, N: endN, amplitude: AMP, spacing: SPACING });
+        attempts.push({ max: MAX, endN, totalMs: +run.totalMs.toFixed(2), partialsCount: run.partialEvents.length });
+        if (run.partialEvents.length >= MIN_OBSERVED_PARTIALS || attempts.length >= MAX_ATTEMPTS) break;
+        // Grow by the shortfall in duration, and by at least 1.5x so every retry observes a longer run.
+        workK = Math.ceil(workK * Math.max(1.5, targetMs / run.totalMs));
     }
-    const run = await waitDone({ type: 'zeta', reqId: 2, N: endN, amplitude: AMP, spacing: SPACING });
+    ({ ln: refLn, sq: refSq } = buildLnSqrtCaches(MAX));
     const refEnd = referenceResult(endN, AMP, SPACING);
     const intervalsMs = [];
     for (let i = 1; i < run.partialEvents.length; i++) {
         intervalsMs.push(+(run.partialEvents[i].t - run.partialEvents[i - 1].t).toFixed(2));
     }
+    const lastPartial = run.partialEvents[run.partialEvents.length - 1];
     console.log(JSON.stringify({
         max: MAX,
         startN,
         endN,
+        targetMs,
+        msPerZero: +msPerZero.toFixed(3),
+        attempts,
+        tailMs: lastPartial ? +(run.totalMs - lastPartial.t).toFixed(2) : null,
         firstMs: run.partialEvents[0] ? +run.partialEvents[0].t.toFixed(2) : null,
         firstK: run.partialEvents[0] ? run.partialEvents[0].doneK : null,
         totalMs: +run.totalMs.toFixed(2),

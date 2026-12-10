@@ -10,6 +10,7 @@ import { primeDimMode } from './prime-dim.js';
 import { ntlMode, computeNTLOffsets } from './ntl.js';
 import { sieveMode } from './sieve-anim.js';
 import { explicitMode } from './explicit.js';
+import { coprimeMode } from './coprime.js';
 
 const modes = new Map();
 let activeOwner = null;
@@ -27,6 +28,7 @@ export function initModeManager() {
     modes.set(ntlMode.id, ntlMode);
     modes.set(sieveMode.id, sieveMode);
     modes.set(explicitMode.id, explicitMode);
+    modes.set(coprimeMode.id, coprimeMode);
 }
 
 // Recompute the lattice base positions and COMMIT them into the live target

@@ -70,6 +70,12 @@ export const state = {
     primeDimAxisLines: null,
     primeDimAxisLabels: [],
 
+    // Coprime lattice mode (owner, Issue #42)
+    coprimeModeActive: false,
+    coprimeDim: 3,        // 3: [1,M]^3 with gcd(a,b,c)=1 → 1/ζ(3); 2: [1,M]^2 with gcd(a,b)=1 → 6/π²
+    coprimeEulerP: 97,    // upper bound P of the Euler partial product shown in the HUD
+    coprimeInfo: null,    // read-only snapshot { dim, M, total, count, density, limit, eulerP, euler }
+
     // Zeta mode
     zetaModeActive: false,
     zetaZeroCount: 0,

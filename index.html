@@ -291,6 +291,24 @@
             </div>
         </div>
 
+        <div id="group-coprime-toggle">
+        <div class="section-label">Coprime Lattice Mode<span class="help-tip" data-tip="Lattice points whose coordinates share no common factor (gcd = 1) are the points visible from the origin. Their density tends to 1/ζ(3) in 3D and 6/π² in 2D. 6/π² is transcendental; ζ(3) is known to be irrational, but whether it is transcendental is open.">?</span></div>
+        <div class="section-sub">gcd = 1 density: 1/ζ(3) vs 6/π²</div>
+        <div class="toggle-row">
+            <span>Enable</span>
+            <div class="toggle-switch" id="sw-coprime"></div>
+        </div>
+        </div>
+        <div id="coprime-controls" style="display:none;">
+            <div class="explicit-seg-group" role="group" aria-label="Dimension">
+                <button type="button" id="coprime-dim-3" class="explicit-seg-btn active" aria-pressed="true">3D (1/ζ(3))</button>
+                <button type="button" id="coprime-dim-2" class="explicit-seg-btn" aria-pressed="false">2D 断面 (6/π²)</button>
+            </div>
+            <div class="section-label">Euler product up to P = <span id="coprime-p-val">97</span></div>
+            <input type="range" id="coprime-p-slider" min="2" max="1000" step="1" value="97" style="width:100%;">
+            <div id="coprime-hud" class="explicit-hud"></div>
+        </div>
+
         <div id="group-ntl-toggle">
         <div class="section-label">Number Theoretic Landscape<span class="help-tip" data-tip="Lifts each number on the Z axis by an arithmetic function (divisor count, abundance, distinct prime factors, …). Reveals 'spikes' at highly composite numbers and 'valleys' at primes.">?</span></div>
         <div class="section-sub">Z-height by arithmetic function</div>

@@ -13,6 +13,7 @@ import { stopExplicitSweep, toggleExplicitSweep } from '../modes/explicit-sweep.
 import { computePadicValuations, applyPadicPositions, updatePadicColorVisuals } from '../modes/padic.js';
 import { computePrimeDimValuations, applyPrimeDimPositions, buildPrimeDimAxisObjects, removePrimeDimAxisObjects, updatePrimeDimVisuals } from '../modes/prime-dim.js';
 import { computeNTLOffsets, updateNTLVisuals } from '../modes/ntl.js';
+import { applyCoprimeLayout, updateCoprimeEuler } from '../modes/coprime.js';
 import { sieveReset, sieveAdvanceStep, sieveUpdateStats } from '../modes/sieve-anim.js';
 
 // --- Debounce / rAF-throttle helpers ---
@@ -405,6 +406,32 @@ export function bindUIEvents(enterVRCallback) {
                 buildPrimeDimAxisObjects();
                 updatePrimeDimVisuals();
             }
+        });
+    }
+
+    // 4b. Coprime lattice mode (Issue #42)
+    const groupCoprimeToggle = getElement('group-coprime-toggle');
+    if (groupCoprimeToggle) {
+        groupCoprimeToggle.querySelector('.toggle-row').addEventListener('click', () => {
+            toggleMode('coprime');
+            updateUI();
+        });
+    }
+    for (const [d, btn] of [[3, getElement('coprime-dim-3')], [2, getElement('coprime-dim-2')]]) {
+        if (!btn) continue;
+        btn.addEventListener('click', () => {
+            if (state.coprimeDim === d) return;
+            state.coprimeDim = d;
+            if (state.coprimeModeActive) applyCoprimeLayout();
+            updateUI();
+        });
+    }
+    const coprimePSlider = getElement('coprime-p-slider');
+    if (coprimePSlider) {
+        coprimePSlider.addEventListener('input', (e) => {
+            state.coprimeEulerP = parseInt(e.target.value, 10);
+            getElement('coprime-p-val').innerText = state.coprimeEulerP;
+            updateCoprimeEuler();
         });
     }
 

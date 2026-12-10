@@ -27,6 +27,8 @@ export function initElements() {
         'rh-guide-panel', 'rh-guide-open-btn', 'rh-guide-card', 'rh-guide-collapse-btn',
         'rh-guide-sweep-btn', 'rh-guide-n-val', 'rh-exit-btn', 'explicit-n-display', 'explicit-n-display-val',
         'group-padic-toggle', 'group-primedim-toggle',
+        'group-coprime-toggle', 'sw-coprime', 'coprime-controls', 'coprime-dim-3', 'coprime-dim-2',
+        'coprime-p-val', 'coprime-p-slider', 'coprime-hud',
         'group-ntl-toggle', 'group-sieve-toggle',
         'nav-warped', 'nav-gaussian', 'nav-music',
         'center-btn', 'hide-ui-btn', 'primedim-random-btn',
@@ -160,18 +162,21 @@ export function updateUIDisabledState() {
     const pdim  = state.primeDimModeActive;
     const explicit = state.explicitModeActive;
     const sieve = state.sieveModeActive;
-    const exclusivePos = padic || pdim;
+    const coprime = state.coprimeModeActive;
+    const exclusivePos = padic || pdim || coprime;
     setGroupDisabled('group-lattice',         exclusivePos || explicit || sieve);
     setGroupDisabled('group-spacing',         exclusivePos || explicit || sieve);
     setGroupDisabled('group-zeta-toggle',     exclusivePos || explicit || sieve);
     setGroupDisabled('group-explicit-toggle', exclusivePos || sieve);
     setGroupDisabled('zeta-controls',         exclusivePos || sieve);
-    setGroupDisabled('group-padic-toggle',    pdim || explicit || sieve);
-    setGroupDisabled('padic-controls',        pdim || explicit || sieve);
-    setGroupDisabled('group-primedim-toggle', padic || explicit || sieve);
-    setGroupDisabled('primedim-controls',     padic || explicit || sieve);
-    setGroupDisabled('group-ntl-toggle',      sieve);
-    setGroupDisabled('ntl-controls',          sieve);
+    setGroupDisabled('group-padic-toggle',    pdim || coprime || explicit || sieve);
+    setGroupDisabled('padic-controls',        pdim || coprime || explicit || sieve);
+    setGroupDisabled('group-primedim-toggle', padic || coprime || explicit || sieve);
+    setGroupDisabled('primedim-controls',     padic || coprime || explicit || sieve);
+    setGroupDisabled('group-coprime-toggle',  padic || pdim || explicit || sieve);
+    setGroupDisabled('coprime-controls',      padic || pdim || explicit || sieve);
+    setGroupDisabled('group-ntl-toggle',      sieve || coprime);
+    setGroupDisabled('ntl-controls',          sieve || coprime);
     setGroupDisabled('group-sieve-toggle',    exclusivePos || explicit);
     setGroupDisabled('sieve-controls',        exclusivePos || explicit);
 }
@@ -253,6 +258,18 @@ export function updateUI() {
 
     if (elements['sw-primedim']) elements['sw-primedim'].classList.toggle('on', state.primeDimModeActive);
     if (elements['primedim-controls']) elements['primedim-controls'].style.display = state.primeDimModeActive ? '' : 'none';
+
+    if (elements['sw-coprime']) elements['sw-coprime'].classList.toggle('on', state.coprimeModeActive);
+    if (elements['coprime-controls']) elements['coprime-controls'].style.display = state.coprimeModeActive ? '' : 'none';
+    for (const d of [3, 2]) {
+        const btn = elements[`coprime-dim-${d}`];
+        if (btn) {
+            btn.classList.toggle('active', state.coprimeDim === d);
+            btn.setAttribute('aria-pressed', state.coprimeDim === d ? 'true' : 'false');
+        }
+    }
+    if (elements['coprime-p-val']) elements['coprime-p-val'].innerText = state.coprimeEulerP;
+    if (elements['coprime-p-slider']) elements['coprime-p-slider'].value = state.coprimeEulerP;
 
     if (elements['sw-ntl']) elements['sw-ntl'].classList.toggle('on', state.ntlModeActive);
     if (elements['ntl-controls']) elements['ntl-controls'].style.display = state.ntlModeActive ? '' : 'none';

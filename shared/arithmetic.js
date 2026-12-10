@@ -101,3 +101,54 @@ export function computeNtlTables(MAX, spf, progress) {
 
     return { ntl_d, ntl_sigma, ntl_omega, ntl_mu, ntl_phi };
 }
+
+// --- Coprimality / visible lattice points (Issue #42) ---
+
+// Greatest common divisor of two integers (Euclid). gcd(0, 0) = 0.
+export function gcd(a, b) {
+    a = Math.abs(a); b = Math.abs(b);
+    while (b) { const t = a % b; a = b; b = t; }
+    return a;
+}
+
+// ζ(2) = π²/6 (Euler). ζ(3) = Apéry's constant: proven irrational (Apéry, 1978);
+// whether it is transcendental is an open problem.
+export const ZETA_2 = Math.PI * Math.PI / 6;
+export const ZETA_3 = 1.2020569031595942;
+
+// Limiting density of lattice points in [1, M]^dim with gcd = 1, as M → ∞: 1/ζ(dim).
+//   dim 2: 6/π²  (transcendental, since π is — Lindemann 1882)
+//   dim 3: 1/ζ(3) (transcendence unknown)
+export function coprimeDensityLimit(dim) {
+    if (dim === 2) return 1 / ZETA_2;
+    if (dim === 3) return 1 / ZETA_3;
+    throw new RangeError(`coprimeDensityLimit: unsupported dim ${dim}`);
+}
+
+// Euler partial product Π_{p ≤ P, p prime} (1 − p^{−k}), which tends to 1/ζ(k) as P → ∞.
+// `isPrime` is an array-like indexed by n (truthy for primes), e.g. the app's isPrimeArray.
+export function eulerPartialProduct(k, P, isPrime) {
+    let prod = 1;
+    for (let p = 2; p <= P; p++) {
+        if (isPrime[p]) prod *= 1 - Math.pow(p, -k);
+    }
+    return prod;
+}
+
+// Exact count of points in [1, M]^dim (dim 2 or 3) whose coordinates have gcd 1.
+export function countCoprimeLattice(M, dim) {
+    let count = 0;
+    if (dim === 2) {
+        for (let a = 1; a <= M; a++) for (let b = 1; b <= M; b++) if (gcd(a, b) === 1) count++;
+        return { count, total: M * M };
+    }
+    if (dim === 3) {
+        for (let a = 1; a <= M; a++) for (let b = 1; b <= M; b++) {
+            const g = gcd(a, b);
+            if (g === 1) { count += M; continue; }   // gcd(1, c) = 1 for every c
+            for (let c = 1; c <= M; c++) if (gcd(g, c) === 1) count++;
+        }
+        return { count, total: M * M * M };
+    }
+    throw new RangeError(`countCoprimeLattice: unsupported dim ${dim}`);
+}

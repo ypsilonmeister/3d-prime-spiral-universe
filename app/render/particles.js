@@ -129,6 +129,10 @@ export function updateParticleVisuals() {
         // Controlled by prime-dim mode plugin
         return;
     }
+    if (state.coprimeModeActive) {
+        // Controlled by coprime lattice mode plugin
+        return;
+    }
     if (state.padicModeActive && state.padicColorMode) {
         // Controlled by padic mode plugin
         return;

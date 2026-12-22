@@ -31,7 +31,7 @@ pnpm test
 
 ## Development Conventions
 
-- **Module system:** Native ES Modules. Dependencies (Three.js) are managed via an `importmap` in `index.html`.
+- **Module system:** Native ES Modules. Three.js is vendored into `vendor/three/` and resolved via an `importmap` in `index.html` (see [Three.js version](#threejs-version)).
 - **UI interaction:** UI controls use `data-action` attributes in `index.html`, bound dynamically in `app/ui/bindings.js` to avoid exposing global functions on the `window` object.
 - **Render loop:** Use `renderer.setAnimationLoop()` instead of `requestAnimationFrame` — required for WebXR compatibility.
 - **Performance:** Most rendering logic (color, size, labels) is handled in custom GLSL shaders to manage 320,000+ points efficiently.
@@ -77,4 +77,6 @@ pnpm test
 
 ### Three.js version
 
-CDN import via importmap, currently pinned to `0.167.0`. Changing the version requires updating both `"three"` and `"three/addons/"` entries in the importmap in `index.html`.
+Vendored (not loaded from a CDN), currently pinned to `0.167.0` in `package.json`. `scripts/vendor-three.mjs` runs at `postinstall` and copies `three.module.js` and `OrbitControls.js` from `node_modules/three/` into `vendor/three/`. The importmaps in `index.html` and `warpednt/index.html` point to these local files.
+
+The `vendor/three/` files are committed: the Pages deploy does not run `pnpm install`. To change the version, update `three` in `package.json`, run `pnpm install`, and commit `package.json`, `pnpm-lock.yaml`, and `vendor/`. To use another addon, add it to the file list in `scripts/vendor-three.mjs`.

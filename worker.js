@@ -33,6 +33,11 @@ let _zetaDenom = null;
 //   maxAbs: max |raw[i]| (valid when raw !== null)
 // Valid for the current MAX and cached N only; amplitude/spacing never invalidate it.
 let _zetaCache = null;
+// Sparse checkpoints of the same sum: k -> copy of S over zeros 0..k-1, k a multiple of
+// ZETA_CHECKPOINT_K (at most 5 x 8 bytes x MAX). Read-only once stored; always copy before use.
+// Shrinking N restarts from one of these instead of subtracting, so results stay bit-exact.
+const ZETA_CHECKPOINT_K = 200;
+const _zetaCheckpoints = new Map();
 // Active chunked zeta job (at most one): { reqId, startK, curK, targetN, amplitude, spacing, S, timerId, lastPartialAt }.
 let _zetaJob = null;
 let _spf = null;       // smallest-prime-factor table kept for the explicit-formula mode
@@ -70,6 +75,7 @@ function buildSieves(maxPoints) {
     _sqrtCache = caches.sq;
     _zetaDenom = buildZetaDenom(ZETA_ZEROS);
     _zetaCache = null;
+    _zetaCheckpoints.clear();
 
     return {
         isPrime, gaps, ntl_d, ntl_sigma, ntl_omega, ntl_mu, ntl_phi,
@@ -97,11 +103,13 @@ function buildZetaTransferBuffers(amplitude, spacing) {
 }
 
 // Emit zeta_done from the current _zetaCache (preserving the cache by copying raw before transfer).
-function emitZetaDone(reqId, amplitude, spacing, recomputed) {
+// startK = number of zeros reused for this request; recomputed = any zero was added on top of them.
+function emitZetaDone(reqId, amplitude, spacing, startK) {
     const { normalized, raw } = buildZetaTransferBuffers(amplitude, spacing);
     // offsets = normalized (backward compatible); rawOffsets = unnormalized sum
+    const recomputed = startK < _zetaCache.N;
     self.postMessage(
-        { type: 'zeta_done', reqId, N: _zetaCache.N, offsets: normalized, rawOffsets: raw, recomputed },
+        { type: 'zeta_done', reqId, N: _zetaCache.N, offsets: normalized, rawOffsets: raw, recomputed, startK },
         [normalized.buffer, raw.buffer]
     );
 }
@@ -134,13 +142,41 @@ function emitZetaProgress(reqId, startK, doneK, targetN) {
     });
 }
 
+// Add zeros [from, to) to S in ascending order, saving a checkpoint at each multiple of ZETA_CHECKPOINT_K.
+function advanceZetaSum(S, from, to) {
+    for (let k = from; k < to;) {
+        const next = Math.min(to, (Math.floor(k / ZETA_CHECKPOINT_K) + 1) * ZETA_CHECKPOINT_K);
+        accumulateZeroSumPsi(S, _lnCache, _sqrtCache, ZETA_ZEROS, _zetaDenom, k, next);
+        if (next % ZETA_CHECKPOINT_K === 0 && !_zetaCheckpoints.has(next)) {
+            _zetaCheckpoints.set(next, S.slice());
+        }
+        k = next;
+    }
+}
+
+// Put the largest restart point <= N (live cache or checkpoint) into _zetaCache and return its zero count.
+// The live cache wins a tie: it needs no copy and may already hold raw.
+function selectZetaStart(N) {
+    const liveK = _zetaCache && _zetaCache.N <= N ? _zetaCache.N : 0;
+    let ck = Math.floor(N / ZETA_CHECKPOINT_K) * ZETA_CHECKPOINT_K;
+    while (ck > liveK && !_zetaCheckpoints.has(ck)) ck -= ZETA_CHECKPOINT_K;
+    if (ck > liveK) {
+        _zetaCache = { N: ck, S: _zetaCheckpoints.get(ck).slice(), raw: null, maxAbs: 0 };
+    } else if (liveK === 0) {
+        _zetaCache = { N: 0, S: new Float64Array(MAX), raw: null, maxAbs: 0 };
+    }
+    return _zetaCache.N;
+}
+
 // Computes zeta offsets for N zeros:
 //   raw        = -sum_{k<=N} 2Re(x^rho_k/rho_k) at x = i+1 (unnormalized, Float32Array; fresh copy each call
 //                because it is transferred to the main thread)
 //   normalized = raw scaled so max|.| = spacing*8*amplitude (the legacy visual offsets)
-//   recomputed = whether the zero sum was (re)computed; false when only normalization was redone.
-// The zero sum is cached: amplitude/spacing changes only redo the normalization. N growing continues
-// from the cached partial sums (including partial sums committed before a cancellation); N shrinking recomputes.
+//   recomputed = whether this request added any zero to the sum; false when only normalization was redone.
+//   startK     = number of zeros reused from the cache or a checkpoint.
+// The zero sum is cached: amplitude/spacing changes only redo the normalization. Otherwise the sum restarts
+// from the largest point <= N among the cached partial sum (including one committed before a cancellation)
+// and the checkpoints. N=0 discards both.
 // Large increments run in chunks of ZETA_CHUNK_K via setTimeout(0) so zeta_cancel, newer zeta requests,
 // and explicit_* requests can preempt promptly.
 function startZetaComputation(reqId, rawN, amplitude, spacing) {
@@ -149,29 +185,28 @@ function startZetaComputation(reqId, rawN, amplitude, spacing) {
 
     if (N === 0) {
         _zetaCache = null;
+        _zetaCheckpoints.clear();
         const normalized = new Float32Array(MAX);
         const raw = new Float32Array(MAX);
         self.postMessage(
-            { type: 'zeta_done', reqId, N: 0, offsets: normalized, rawOffsets: raw, recomputed: false },
+            { type: 'zeta_done', reqId, N: 0, offsets: normalized, rawOffsets: raw, recomputed: false, startK: 0 },
             [normalized.buffer, raw.buffer]
         );
         return;
     }
 
-    if (_zetaCache && _zetaCache.N === N) {
-        emitZetaDone(reqId, amplitude, spacing, false);
+    const startK = selectZetaStart(N);
+    if (startK === N) {
+        emitZetaDone(reqId, amplitude, spacing, startK);
         return;
     }
-
-    const resume = _zetaCache && _zetaCache.N < N;
-    const startK = resume ? _zetaCache.N : 0;
-    const S = resume ? _zetaCache.S : new Float64Array(MAX);
+    const S = _zetaCache.S;
 
     // Fast path: single chunk completes synchronously without emitting progress (D4).
     if (N - startK <= ZETA_CHUNK_K) {
-        accumulateZeroSumPsi(S, _lnCache, _sqrtCache, ZETA_ZEROS, _zetaDenom, startK, N);
+        advanceZetaSum(S, startK, N);
         _zetaCache = { N, S, raw: null, maxAbs: 0 };
-        emitZetaDone(reqId, amplitude, spacing, true);
+        emitZetaDone(reqId, amplitude, spacing, startK);
         return;
     }
 
@@ -225,7 +260,7 @@ function startZetaComputation(reqId, rawN, amplitude, spacing) {
             const subK = pickSubStep(chunkEnd - job.curK);
             const kNext = job.curK + subK;
             const t0 = nowMs();
-            accumulateZeroSumPsi(job.S, _lnCache, _sqrtCache, ZETA_ZEROS, _zetaDenom, job.curK, kNext);
+            advanceZetaSum(job.S, job.curK, kNext);
             const dt = nowMs() - t0;
             job.curK = kNext;
 
@@ -239,7 +274,7 @@ function startZetaComputation(reqId, rawN, amplitude, spacing) {
 
             if (job.curK >= job.targetN) {
                 _zetaJob = null;
-                emitZetaDone(job.reqId, job.amplitude, job.spacing, true);
+                emitZetaDone(job.reqId, job.amplitude, job.spacing, job.startK);
                 return;
             }
 

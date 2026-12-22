@@ -253,7 +253,12 @@ test.describe('explicit formula mode', () => {
     for (;;) {
       const s = await page.evaluate(() => ({ n: window.__APP_STATE__.zetaZeroCount, animating: window.__APP_STATE__.zetaAnimating }));
       if (s.n > last) { last = s.n; lastChange = Date.now(); }
-      if (!s.animating) break;
+      if (!s.animating) {
+        // strictly false (not just falsy), and N on target, in the same sample
+        expect(s.animating, `zetaAnimating after stopping at N=${s.n}`).toBe(false);
+        expect(s.n, `final N after resuming at ${at}`).toBe(40);
+        break;
+      }
       const stalled = Date.now() - lastChange;
       if (stalled > STALL_MS) {
         throw new Error(`Zeta animation ${last === at ? 'never advanced after resuming' : 'stalled midway'}: `
@@ -262,7 +267,6 @@ test.describe('explicit formula mode', () => {
       await page.waitForTimeout(250);
     }
     expect(last, `N after resuming at ${at}`).toBeGreaterThan(at);
-    expect(await page.evaluate(() => window.__APP_STATE__.zetaZeroCount), `final N after resuming at ${at}`).toBe(40);
   });
 
   test('Zeta animation stopped before entry stays stopped after exit', async ({ page }) => {

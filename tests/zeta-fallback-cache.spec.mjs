@@ -7,12 +7,15 @@ async function boot(page, { blockWorker }) {
     await expect.poll(async () => page.locator('#boot-stage').textContent(), { timeout: 45_000 }).toBe('Ready');
 }
 
-const setN = async (page, n) => {
-    await page.locator('#zeta-n-slider').evaluate((el, v) => {
-        el.value = String(v);
-        el.dispatchEvent(new Event('input', { bubbles: true }));
-    }, n);
-};
+// The slider handlers recompute in the next animation frame (rafThrottle in app/ui/bindings.js).
+// Callbacks of one frame run in registration order, so a frame requested after the input event
+// resolves once the synchronous fallback has finished, however late that frame comes.
+const setSlider = (page, id, v) => page.locator(id).evaluate(async (el, val) => {
+    el.value = String(val);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise(resolve => requestAnimationFrame(resolve));
+}, v);
+const setN = (page, n) => setSlider(page, '#zeta-n-slider', n);
 
 test.describe('zeta sync fallback cache', () => {
     // Review #283: fallback must reuse raw + max|raw| while the effective N is unchanged.
@@ -21,10 +24,8 @@ test.describe('zeta sync fallback cache', () => {
         await boot(page, { blockWorker: true });
         await page.locator('#group-zeta-toggle .toggle-row').click();
         await setN(page, 20);
-        const setSlider = (id, v) => page.locator(id).evaluate((el, val) => {
-            el.value = String(val);
-            el.dispatchEvent(new Event('input', { bubbles: true }));
-        }, v);
+        // the initial N=20 sum must be done before the counter goes in, or it would be counted too
+        expect(await page.evaluate(() => window.__APP_STATE__.zetaComputedN)).toBe(20);
         const snap = () => page.evaluate(() => {
             const s = window.__APP_STATE__;
             return { off: s.zetaOffsets[999], raw: s.zetaOffsetsRaw[999], spacing: s.currentSpacing, amp: s.zetaAmplitude };
@@ -36,14 +37,12 @@ test.describe('zeta sync fallback cache', () => {
             const orig = Math.cos;
             Math.cos = (x) => { window.__cosCalls++; return orig(x); };
         });
-        await setSlider('#zeta-amp-slider', 2.5);
-        await page.waitForTimeout(300);
+        await setSlider(page, '#zeta-amp-slider', 2.5);
         const a = await snap();
         // spacing: set state directly (the spacing slider also rebuilds the whole lattice, which is
         // unrelated heavy work), then nudge the zeta recompute through the amplitude slider.
         await page.evaluate(() => { window.__APP_STATE__.currentSpacing = 120; });
-        await setSlider('#zeta-amp-slider', 2.5);
-        await page.waitForTimeout(300);
+        await setSlider(page, '#zeta-amp-slider', 2.5);
         const b = await snap();
         const cos = await page.evaluate(() => window.__cosCalls);
         // a full recompute is 6,400,000 calls (N=20 x 320,000 points); allow a little unrelated render noise

@@ -231,11 +231,11 @@ test.describe('explicit formula mode', () => {
   // ---- review #291 regressions -------------------------------------------
 
   test('Zeta animation running at entry resumes after exit (and keeps advancing)', async ({ page }) => {
-    test.setTimeout(120_000);
+    test.setTimeout(240_000);
     await boot(page);
     await page.evaluate(() => { window.__APP_STATE__.zetaZeroCount = 40; });
     await page.locator('#zeta-anim-btn').evaluate(el => el.click());
-    await expect.poll(() => page.evaluate(() => window.__APP_STATE__.zetaZeroCount), { timeout: 10_000 }).toBeGreaterThanOrEqual(2);
+    await expect.poll(() => page.evaluate(() => window.__APP_STATE__.zetaZeroCount), { timeout: 30_000 }).toBeGreaterThanOrEqual(2);
     await enter(page);
     await expect.poll(() => page.evaluate(() => window.__APP_STATE__.zetaAnimating)).toBe(false);
     await setN(page, 30);
@@ -245,12 +245,28 @@ test.describe('explicit formula mode', () => {
     expect(at).toBeLessThan(40);
     expect(await page.evaluate(() => window.__APP_STATE__.zetaAnimating)).toBe(true);
     await expect(page.locator('#zeta-anim-btn')).toHaveText('Stop');
-    await page.waitForTimeout(1500);
-    const later = await page.evaluate(() => window.__APP_STATE__.zetaZeroCount);
-    expect(later).toBeGreaterThan(at);
-    // and it still runs to the original target and stops by itself
-    await expect.poll(() => page.evaluate(() => window.__APP_STATE__.zetaAnimating), { timeout: 60_000 }).toBe(false);
-    expect(await page.evaluate(() => window.__APP_STATE__.zetaZeroCount)).toBe(40);
+    // It advances past `at`, runs to the original target and stops by itself. Every tick recomputes
+    // and redraws, so the total time depends on the machine: wait as long as N keeps growing and
+    // fail only on a stall. The test timeout is the overall limit.
+    const STALL_MS = 20_000;
+    let last = at, lastChange = Date.now();
+    for (;;) {
+      const s = await page.evaluate(() => ({ n: window.__APP_STATE__.zetaZeroCount, animating: window.__APP_STATE__.zetaAnimating }));
+      if (s.n > last) { last = s.n; lastChange = Date.now(); }
+      if (!s.animating) {
+        // strictly false (not just falsy), and N on target, in the same sample
+        expect(s.animating, `zetaAnimating after stopping at N=${s.n}`).toBe(false);
+        expect(s.n, `final N after resuming at ${at}`).toBe(40);
+        break;
+      }
+      const stalled = Date.now() - lastChange;
+      if (stalled > STALL_MS) {
+        throw new Error(`Zeta animation ${last === at ? 'never advanced after resuming' : 'stalled midway'}: `
+          + `at=${at}, last N=${last}, no progress for ${stalled} ms, zetaAnimating=${s.animating}`);
+      }
+      await page.waitForTimeout(250);
+    }
+    expect(last, `N after resuming at ${at}`).toBeGreaterThan(at);
   });
 
   test('Zeta animation stopped before entry stays stopped after exit', async ({ page }) => {

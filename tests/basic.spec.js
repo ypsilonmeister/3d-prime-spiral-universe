@@ -65,18 +65,24 @@ test.describe('PrimeCrystal Basic Verification', () => {
     expect(pageErrors).toEqual([]);
   });
 
-  test('should compose Zeta and NTL overlays consistently', async ({ page }) => {
-    await page.locator('#group-zeta-toggle .toggle-row').click();
-    await page.locator('#zeta-n-slider').fill('2');
-    await page.locator('#sw-ntl').click();
+  // Software rendering stretches every step of this test (boot, clicks, fills) with the machine load
+  // until the sum exceeds 60 s (#9). The budget covers the shared beforeEach and applies to this test only.
+  test.describe('Zeta and NTL composition', () => {
+    test.describe.configure({ timeout: 120_000 });
 
-    await expect(page.locator('#sw-zeta')).toHaveClass(/on/);
-    await expect(page.locator('#sw-ntl')).toHaveClass(/on/);
-    await expect(page.locator('#zeta-controls')).toBeVisible();
-    await expect(page.locator('#ntl-controls')).toBeVisible();
+    test('should compose Zeta and NTL overlays consistently', async ({ page }) => {
+      await page.locator('#group-zeta-toggle .toggle-row').click();
+      await page.locator('#zeta-n-slider').fill('2');
+      await page.locator('#sw-ntl').click();
 
-    await page.locator('#spacing-slider').fill('80');
-    await expect(page.locator('#spacing-val')).toHaveText('80');
+      await expect(page.locator('#sw-zeta')).toHaveClass(/on/);
+      await expect(page.locator('#sw-ntl')).toHaveClass(/on/);
+      await expect(page.locator('#zeta-controls')).toBeVisible();
+      await expect(page.locator('#ntl-controls')).toBeVisible();
+
+      await page.locator('#spacing-slider').fill('80');
+      await expect(page.locator('#spacing-val')).toHaveText('80');
+    });
   });
 
   test('should handle p-adic and PrimeDim exclusivity', async ({ page }) => {

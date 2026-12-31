@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#07121a"><title>4D Atlas · PrimeCrystal</title><link rel="stylesheet" href="./style.css">
+<script type="importmap">{"imports":{"three":"../vendor/three/build/three.module.js","three/addons/":"../vendor/three/examples/jsm/"}}</script>
+</head><body>
+<header><a href="../index.html">← PrimeCrystal</a><span>FIELD ATLAS <b>/ 04</b></span></header>
+<main>
+<section class="stage" aria-label="4次元格子の素数"><div class="caption"><small>HYPERSPHERICAL SHELLS</small><h1>4D 素数アトラス</h1></div><div id="field"></div><div class="legend"><span class="dot"></span> 素数 <span id="count">計算中…</span><br><small>青 → 金：回転後の W が小 → 大</small></div></section>
+<aside>
+<h2>観測モード</h2>
+<fieldset class="tabs"><legend class="sr">表示方法</legend><label><input type="radio" name="view" value="slice" checked><span>W 断面</span></label><label><input type="radio" name="view" value="project"><span>4D 透視投影</span></label></fieldset>
+<p id="hint">回転後の W が指定値の ±0.5 以内にある素数だけを表示。</p>
+<div class="label"><label for="w">断面の位置 W</label><output for="w" id="wv">0</output></div><input type="range" id="w" min="-16" max="16" step=".25" value="0">
+<div class="divider"></div><h2>4次元回転</h2>
+<div class="label"><label for="plane">回転面</label><select id="plane"><option>XY</option><option>XZ</option><option selected>XW</option><option>YZ</option><option>YW</option><option>ZW</option></select></div>
+<div class="label"><label for="angle">角度</label><output id="av" for="angle">0°</output></div><input id="angle" type="range" min="-180" max="180" value="0" step="1">
+<p>面を切り替えても角度は保持。図をドラッグすると、4D回転とは別にカメラが回ります。</p>
+<button type="button" id="reset">初期視点に戻す</button>
+<div class="divider"></div><h2>整数の座標を調べる</h2><form id="lookup"><label class="sr" for="number">調べる整数（1～320000）</label><input id="number" type="number" min="1" max="320000" step="1" value="2" required><button>照合</button></form><p id="reading" role="status">格子を作成中…</p>
+<details><summary>この並べ方について</summary><p>1〜320,000 を整数格子 (X,Y,Z,W) に、原点からの距離の二乗が小さい順に置きます。同じ殻内は X → Y → Z → W の辞書順。最後の殻は途中までです。点は素数だけ。見える帯は並べ方や切り方にも依存し、素数の法則の証明ではありません。</p><p>回転順は XY・XZ・XW・YZ・YW・ZW。透視投影では回転後の XYZ を 40/(40−W) 倍します。同じ方向の点が画面上で重なる場合があります。</p></details>
+</aside></main><script type="module" src="main.js"></script></body></html>

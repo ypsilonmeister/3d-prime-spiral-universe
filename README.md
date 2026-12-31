@@ -47,6 +47,7 @@ Measured $\psi_1(x) - x^2/2$ (cyan), reconstruction from the first $N=100$ zeta 
 ## Sub-Universes / 関連プロジェクト
 
 The repository also includes standalone visualizations and dedicated entry points exploring different aspects of number theory:
+- **4D Prime Atlas (`/four-d/` — [Live Demo](https://ypsilonmeister.github.io/3d-prime-spiral-universe/four-d/)):** Assign 1–320,000 to the integer lattice ℤ⁴ in order of squared radius, breaking ties lexicographically (X, Y, Z, W). Compare a unit-thick rotated W slice with a perspective projection of every prime, rotate in any of six coordinate planes, or look up an integer’s original coordinates. The 3D viewer is unchanged. 模様は並べ方と観測法に依存し、新しい素数法則を示すものではありません。
 - **Riemann Hypothesis & Primes (`/rh` — [Live Demo](https://ypsilonmeister.github.io/3d-prime-spiral-universe/rh/)):** Dedicated entry into Explicit Formula Mode, visualizing $\psi_1(x) - x^2/2$, $N$-zero reconstructions, and the RH-assumed error bound shell $\pm B_1(x)$ (not a proven bound). / リーマン予想と素数（明示公式モード専用入口）：実測 $\psi_1(x) - x^2/2$、$N$ 個の零点による再構成、RH を仮定した場合の誤差上限殻 $\pm B_1(x)$ を可視化します。
 - **Warped Number Theory Universe (`/warpednt`):** A new visualization exploring space with custom mathematical metrics and warp strengths.
 - **Gaussian Primes (`/gaussianprimes`):** Visualization of primes in the complex plane.
